@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>크라테야 레이드 파티 편성기</title>
+<meta name="claude:search" content="마비노기 모바일 크라테야 레이드 4인 파티를 짜는 도구. 캐릭터 이름, 역할(탱커·힐러·딜러), 투력, 중복참여 가능 여부를 넣으면 파티를 자동으로 나누고 통계를 보여준다. 카카오톡 명단 붙여넣기와 결과 복사를 지원한다.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+<style>
+/* layout: 왼쪽 입력, 오른쪽 통계+파티 / 좁으면 한 줄 */
+:root{--bg:#15172f;--card:#212446;--fg:#f8eee4;--mut:#bcb5cf;--line:#4d4266;--acc:#ff9a2e;--accfg:#2a0f05;--crim:#b4291c;--gold:#d8ab55;--tank:#e3b75e;--heal:#8fdc9f;--deal:#ff7f6e;--warn:#ffc061;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:15px/1.55 "IBM Plex Sans KR",sans-serif}
+.wrap{max-width:1040px;margin:auto;padding-block:24px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{margin:0;font-size:26px;color:var(--acc)}h2{font-size:16px;margin:0 0 10px;color:var(--gold)}
+.flame{height:4px;border-radius:2px;margin-top:10px;background:linear-gradient(90deg,var(--crim),var(--acc) 45%,var(--gold) 65%,transparent)}
+p{margin:4px 0}.mut{color:var(--mut);font-size:13px}
+.cols{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:16px;margin-top:16px;align-items:start}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+.stack{display:flex;flex-direction:column;gap:14px;min-width:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+label{display:block;font-size:13px;color:var(--mut);margin-bottom:8px}
+input,select,textarea{width:100%;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px}
+input[type=checkbox]{width:auto;margin-right:6px}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:6px;padding:7px 12px}
+button.main{background:linear-gradient(135deg,var(--acc),#ff6a2a);color:var(--accfg);border-color:var(--acc);font-weight:700}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.stats div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-variant-numeric:tabular-nums}
+.stats b{display:block;font-size:19px}
+.parties{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+li .nm{flex:1;min-width:0;overflow-wrap:anywhere}
+.role{font-size:12px;font-weight:700;width:3em;flex:none}
+.탱커{color:var(--tank)}.힐러{color:var(--heal)}.딜러{color:var(--deal)}
+.tag{font-size:11px;border:1px solid var(--acc);color:var(--acc);border-radius:4px;padding:0 4px;margin-left:4px;white-space:nowrap}
+.warn{color:var(--warn);font-size:13px}
+li button{padding:2px 8px;font-size:12px}
+</style>
+</head><body style="margin:0">
+<div class="wrap">
+<h1>크라테야 레이드 파티 편성기</h1>
+<p class="mut">이름·역할·투력을 등록하면 4인 파티로 나눠 드립니다.</p>
+<div class="flame"></div>
+<p class="warn" id="mode" hidden></p>
+<div class="cols">
+<div class="stack">
+<form class="card" id="form">
+<h2>참가 등록</h2>
+<label>캐릭터 이름<input id="name" maxlength="20" autocomplete="off" required></label>
+<label>역할<select id="role"><option>딜러</option><option>탱커</option><option>힐러</option></select></label>
+<label>투력 (예: 45000 또는 4.5)<input id="power" inputmode="decimal" autocomplete="off" required></label>
+<label><input type="checkbox" id="dup">중복참여 가능 (두 번 갈 수 있어요)</label>
+<button class="main" id="submit">등록</button>
+<p class="mut">같은 이름으로 다시 등록하면 수정됩니다.</p>
+<p class="warn" id="msg" role="status"></p>
+</form>
+<div class="card">
+<h2>명단 한 번에 넣기</h2>
+<label>한 줄에 한 명: 이름 역할 투력 (중복)<textarea id="bulk" rows="4" placeholder="홍길동 딜러 45000&#10;김철수 탱커 5.2 중복"></textarea></label>
+<button id="bulkBtn" type="button">명단 등록</button>
+<p class="warn" id="bulkMsg" role="status"></p>
+</div>
+<div class="card">
+<h2>참가자 <span id="count">0</span>명</h2>
+<ul id="list"></ul>
+<div class="row" style="margin-top:10px"><button id="clear" type="button">전체 삭제</button></div>
+</div>
+</div>
+<div class="stack">
+<div class="stats" id="stats"></div>
+<div class="card row">
+<span>파티당 최소</span>
+<label class="row" style="margin:0">탱커<select id="qt" style="width:auto"><option>0</option><option selected>1</option><option>2</option></select></label>
+<label class="row" style="margin:0">힐러<select id="qh" style="width:auto"><option>0</option><option selected>1</option><option>2</option></select></label>
+<button id="copy" type="button" class="main">결과 복사</button>
+<span class="mut" id="copied" role="status"></span>
+</div>
+<div class="parties" id="parties"></div>
+<textarea id="out" rows="8" hidden readonly></textarea>
+</div>
+</div>
+</div>
+<script>
+const ROLES=["탱커","힐러","딜러"],$=id=>document.getElementById(id);
+let members=[],col=null,db=null,text="",armed=false;
+const fmt=n=>Math.round(n).toLocaleString("ko-KR");
+function parsePower(s){let n=parseFloat(String(s).replace(/,/g,""));if(!(n>0))return 0;if(/만/.test(s)||n<100)n*=10000;return Math.round(n)}
+
+function assign(ms,q){
+  const n=ms.length;if(!n)return[];
+  const P=Math.ceil(n/4),total=Math.min(4*P,n+ms.filter(m=>m.dup).length);
+  const ps=Array.from({length:P},(_,i)=>({cap:Math.max(0,Math.min(4,total-4*i)),list:[]}));
+  const sum=p=>p.list.reduce((a,e)=>a+e.m.power,0),has=(p,m)=>p.list.some(e=>e.m===m),cnt=(p,r)=>p.list.filter(e=>e.m.role===r).length;
+  const sorted=[...ms].sort((a,b)=>b.power-a.power),used=new Set(),duped=new Set();
+  const lowest=a=>a.sort((x,y)=>sum(x)-sum(y)||x.list.length-y.list.length)[0];
+  const put=(p,m,d)=>{p.list.push({m,dup:d});(d?duped:used).add(m)};
+  const free=()=>ps.reduce((a,p)=>a+p.cap-p.list.length,0);
+  const need=[["탱커",q["탱커"]],["힐러",q["힐러"]]];
+  for(const[r,k]of need)for(let i=0;i<k;i++)for(const p of ps){
+    const m=sorted.find(m=>m.role===r&&!used.has(m));
+    if(!m)break;
+    const t=lowest(ps.filter(p=>p.list.length<p.cap&&cnt(p,r)<=i));
+    if(t)put(t,m,false);
+  }
+  for(const[r,k]of need)for(const p of ps)while(cnt(p,r)<k&&p.list.length<p.cap&&free()>n-used.size){
+    const m=sorted.find(m=>m.role===r&&m.dup&&!duped.has(m)&&!has(p,m));
+    if(!m)break;put(p,m,true);
+  }
+  for(const m of sorted)if(!used.has(m)){const t=lowest(ps.filter(p=>p.list.length<p.cap&&!has(p,m)));
+    if(t)put(t,m,false);else{ps.push({cap:4,list:[{m,dup:false}]});used.add(m)}}
+  for(const p of [...ps].reverse())while(p.list.length<p.cap){
+    const m=sorted.find(m=>m.dup&&!duped.has(m)&&!has(p,m));if(!m)break;put(p,m,true);
+  }
+  const score=()=>{const f=ps.filter(p=>p.list.length),avg=f.map(p=>sum(p)/p.list.length),mean=avg.reduce((a,b)=>a+b,0)/f.length;
+    let miss=0;for(const p of f)for(const[r,k]of need)miss+=Math.max(0,k-cnt(p,r));
+    return miss*1e15+avg.reduce((a,v)=>a+(v-mean)**2,0)};
+  let best=score(),moved=true,guard=0;
+  while(moved&&guard++<50){moved=false;
+    for(let a=0;a<ps.length;a++)for(let b=a+1;b<ps.length;b++)for(let i=0;i<ps[a].list.length;i++)for(let j=0;j<ps[b].list.length;j++){
+      const A=ps[a].list,B=ps[b].list,x=A[i],y=B[j];
+      if(x.m===y.m||A.some((e,k)=>k!==i&&e.m===y.m)||B.some((e,k)=>k!==j&&e.m===x.m))continue;
+      A[i]=y;B[j]=x;const s=score();
+      if(s<best-.5){best=s;moved=true}else{A[i]=x;B[j]=y}
+    }
+  }
+  return ps.filter(p=>p.list.length);
+}
+
+function el(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e}
+function render(){
+  const q={"탱커":+$("qt").value,"힐러":+$("qh").value},ps=assign(members,q);
+  const avg=members.length?members.reduce((a,m)=>a+m.power,0)/members.length:0;
+  $("count").textContent=members.length;
+  const st=$("stats");st.replaceChildren();
+  for(const[k,v]of[...ROLES.map(r=>[r,members.filter(m=>m.role===r).length+"명"]),["평균 투력",fmt(avg)],["중복 가능",members.filter(m=>m.dup).length+"명"],["파티 수",ps.length+"개"]]){
+    const d=el("div",null,k);d.append(el("b",null,v));st.append(d)}
+  const list=$("list");list.replaceChildren();
+  for(const m of [...members].sort((a,b)=>ROLES.indexOf(a.role)-ROLES.indexOf(b.role)||b.power-a.power)){
+    const li=el("li");const nm=el("span","nm",m.name);if(m.dup)nm.append(el("span","tag","중복 가능"));
+    const ed=el("button",null,"수정"),rm=el("button",null,"삭제");ed.type=rm.type="button";
+    ed.onclick=()=>{$("name").value=m.name;$("role").value=m.role;$("power").value=m.power;$("dup").checked=m.dup;$("name").focus()};
+    rm.onclick=()=>{if(rm.textContent==="삭제"){rm.textContent="확인?";setTimeout(()=>rm.textContent="삭제",3000)}else remove(m)};
+    li.append(el("span","role "+m.role,m.role),nm,el("span",null,fmt(m.power)),ed,rm);list.append(li)}
+  if(!members.length)list.append(el("li","mut","아직 등록한 사람이 없습니다."));
+  const box=$("parties");box.replaceChildren();text="[크라테야 레이드 파티]";
+  ps.forEach((p,i)=>{
+    const c=el("div","card"),a=p.list.reduce((s,e)=>s+e.m.power,0)/p.list.length;
+    c.append(el("h2",null,(i+1)+"파티 ("+p.list.length+"/4)"),el("p","mut","평균 투력 "+fmt(a)));
+    text+="\n\n"+(i+1)+"파티 (평균 "+fmt(a)+")";
+    const ul=el("ul");
+    for(const{m,dup}of [...p.list].sort((x,y)=>ROLES.indexOf(x.m.role)-ROLES.indexOf(y.m.role))){
+      const li=el("li"),nm=el("span","nm",m.name);if(dup)nm.append(el("span","tag","중복참여"));
+      li.append(el("span","role "+m.role,m.role),nm,el("span",null,fmt(m.power)));ul.append(li);
+      text+="\n- "+m.role+" "+m.name+" "+fmt(m.power)+(dup?" (중복참여)":"")}
+    c.append(ul);
+    const w=[];for(const r in q){const s=q[r]-p.list.filter(e=>e.m.role===r).length;if(s>0)w.push(r+" "+s+"명 부족")}
+    if(p.list.length<4)w.push((4-p.list.length)+"자리 비어 있음");
+    if(w.length){c.append(el("p","warn",w.join(" · ")));text+="\n※ "+w.join(", ")}
+    box.append(c)});
+  if(!ps.length)box.append(el("p","mut","참가자를 등록하면 파티가 여기에 나타납니다."));
+  $("copy").disabled=!ps.length;
+}
+
+const LS="creteya-members";
+function saveLocal(){try{localStorage.setItem(LS,JSON.stringify(members))}catch(e){}}
+function goLocal(why){col=null;$("mode").hidden=false;$("mode").textContent=why}
+const fail=()=>"저장하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+async function upsert(d){
+  const old=members.find(m=>m.name===d.name),id=old?old.id:"m"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  if(col){await col.doc(id).set(d)}
+  members=members.filter(m=>m.id!==id&&m.name!==d.name).concat({id,...d});
+  if(!col)saveLocal();render();
+}
+async function remove(m){
+  try{if(col)await col.doc(m.id).delete();members=members.filter(x=>x.id!==m.id);if(!col)saveLocal();render()}
+  catch(e){$("msg").textContent=fail()}
+}
+$("form").onsubmit=async e=>{e.preventDefault();
+  const name=$("name").value.trim(),power=parsePower($("power").value);
+  if(!name||!power){$("msg").textContent="이름과 투력(숫자)을 확인해 주세요.";return}
+  $("submit").disabled=true;
+  try{await upsert({name,role:$("role").value,power,dup:$("dup").checked});$("form").reset();$("msg").textContent=name+" 님을 등록했습니다."}
+  catch(err){$("msg").textContent=fail()}
+  $("submit").disabled=false;
+};
+$("bulkBtn").onclick=async()=>{
+  const bad=[];let ok=0;$("bulkBtn").disabled=true;
+  for(const line of $("bulk").value.split("\n").map(s=>s.trim()).filter(Boolean)){
+    const m=line.match(/^(.+?)[\s,\/]+(탱커|탱|힐러|힐|서폿|딜러|딜)[\s,\/]+([\d.,]+만?)(.*)$/);
+    if(!m||!parsePower(m[3])){bad.push(line);continue}
+    const role=m[2][0]==="탱"?"탱커":m[2][0]==="딜"?"딜러":"힐러";
+    try{await upsert({name:m[1].trim(),role,power:parsePower(m[3]),dup:/중복|2회/.test(m[4])&&!/불가|[xX]/.test(m[4])});ok++}
+    catch(e){bad.push(line)}
+  }
+  $("bulk").value=bad.join("\n");$("bulkBtn").disabled=false;
+  $("bulkMsg").textContent=ok+"명 등록"+(bad.length?", "+bad.length+"줄은 등록 못 함 (입력칸에 남겨둠)":"");
+};
+$("clear").onclick=async()=>{
+  const b=$("clear");
+  if(!armed){armed=true;b.textContent="정말 모두 삭제? 한 번 더 누르기";setTimeout(()=>{armed=false;b.textContent="전체 삭제"},4000);return}
+  armed=false;b.textContent="전체 삭제";
+  for(const m of [...members])await remove(m);
+};
+$("copy").onclick=()=>{
+  const show=()=>{const o=$("out");o.hidden=false;o.value=text;o.select();$("copied").textContent="아래 내용을 직접 복사하세요"};
+  try{navigator.clipboard.writeText(text).then(()=>$("copied").textContent="복사했습니다",show)}catch(e){show()}
+};
+$("qt").onchange=$("qh").onchange=render;
+render();
+async function api(body){
+  const r=await fetch("/api/members",body?{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||"서버 오류 "+r.status);
+  return d;
+}
+let last="";
+const apply=list=>{const j=JSON.stringify(list);if(j!==last){last=j;members=list;render()}};
+const load=()=>api().then(l=>{$("mode").hidden=true;apply(l)},e=>{$("mode").hidden=false;$("mode").textContent="명단을 불러오지 못했습니다: "+e.message});
+col={doc:id=>({set:async d=>apply(await api({op:"save",id,data:d})),delete:async()=>apply(await api({op:"delete",id}))})};
+$("clear").hidden=true;load();setInterval(load,10000);
+</script>
+</body></html>
